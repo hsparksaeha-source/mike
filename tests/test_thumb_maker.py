@@ -244,10 +244,14 @@ young man by a window at dusk
 """
 
 
-def test_thumbnail_prompts_from_each_track_section():
+def test_no_thumbnail_prompt_means_no_flow_request(tmp_path):
+    """md 에 썸네일 이미지 프롬프트가 없으면 곡의 '썸네일 이미지 생성 문구' 로 Flow 에 요청하지 않는다."""
     main, single = thumb_maker.parse_thumbnails(POP_THUMB)
-    assert main.prompt == "young man by a window at dusk"            # 메인은 타이틀곡
-    assert single.prompt == "young woman waking up slowly in a sunlit bedroom"   # 싱글은 같은 제목 곡
+    assert main.prompt == "" and single.prompt == ""
+    md = tmp_path / "pop.md"
+    md.write_text(POP_THUMB, encoding="utf-8")
+    made = thumb_maker.run(md, tmp_path / "out", use_flow=True, page=object(), capcut_dir=tmp_path / "d", confirm=False)
+    assert made == []
 
 
 MAIN3 = """# PART A: 앨범 영상 · 썸네일 가이드
