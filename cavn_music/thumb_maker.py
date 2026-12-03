@@ -567,15 +567,7 @@ def run(md_path, out_root, use_flow=True, capcut_dir=None, page=None, confirm=Tr
     if not thumbs:
         print("이 md 파일에서 썸네일 문구를 찾지 못했습니다.")
         return []
-    # 메인에 배경 이미지 프롬프트가 여러 안(앨범 대표 썸네일 이미지 3종)이면 안마다 메인 썸네일 한 벌씩
-    expanded = []
-    for t in thumbs:
-        if t.name == "메인" and len(t.prompts) > 1:
-            for k, p in enumerate(t.prompts, 1):
-                expanded.append(Thumb(f"메인{k}", t.title, p, t.options, t.english, t.en_options, [p]))
-        else:
-            expanded.append(t)
-    thumbs = expanded
+    # 메인은 앨범 대표 썸네일 이미지 1번 배경 하나로 한 벌(한글 2 + 영문 2 = 4장)만 만든다
     todo_bg = []
     for t in thumbs:
         bg_dir = out_dir / "배경" / t.name

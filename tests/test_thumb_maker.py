@@ -287,18 +287,18 @@ Sub: 10 Hours · Deep Sleep Music
 """
 
 
-def test_three_main_background_prompts_make_three_sets(tmp_path):
+def test_main_uses_first_background_only_four_thumbnails(tmp_path):
     [main] = thumb_maker.parse_thumbnails(MAIN3)
     assert [p.split(",")[0] for p in main.prompts] == [
         "An old library at night", "A glass greenhouse at night", "A calm lake under a full moon"]
+    assert main.prompt.startswith("An old library at night")
     assert len(main.options) == 2 and len(main.en_options) == 2
     md = tmp_path / "피아노첼로.md"
     md.write_text(MAIN3, encoding="utf-8")
     album = tmp_path / "out" / "피아노첼로"
     from PIL import Image
-    for k in (1, 2, 3):   # 배경 3벌을 미리 넣어 둠 (Flow 없이)
-        (album / "썸네일" / "배경" / f"메인{k}").mkdir(parents=True)
-        Image.new("RGB", (1376, 768), (30 * k, 40, 80)).save(album / "썸네일" / "배경" / f"메인{k}" / "a.jpg")
+    (album / "썸네일" / "배경" / "메인").mkdir(parents=True)
+    Image.new("RGB", (1376, 768), (30, 40, 80)).save(album / "썸네일" / "배경" / "메인" / "a.jpg")
     made = thumb_maker.run(md, tmp_path / "out", use_flow=False, capcut_dir=tmp_path / "drafts", confirm=False)
     names = sorted(p.name for p in made)
-    assert len(names) == 12 and "메인1_영문1.jpg" in names and "메인3_문구_2.jpg" in names
+    assert len(names) == 4 and not any(n.startswith("메인1") for n in names)
