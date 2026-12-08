@@ -13,6 +13,8 @@
 - 동영상 클립은 이미 움직이므로 건드리지 않습니다 (사진만).
 - 다시 실행하면 예전 줌을 지우고 새 비율로 다시 넣습니다 (줌이 두 번 겹치지 않음).
 - 처음 실행할 때 원래 파일을 draft_content.before_zoom.json 으로 한 번 백업해 둡니다.
+- 최신 캡컷은 초안 폴더 안의 Timelines/<번호>/draft_content.json 을 실제로 읽기도 해서,
+  초안 폴더 안에 있는 draft_content.json 을 모두 찾아 똑같이 넣습니다.
 - 캡컷이 켜져 있으면 캡컷이 파일을 덮어쓸 수 있으니, 캡컷을 완전히 끈 뒤 실행하세요.
 
 넣을 수 있는 폴더 (어느 것이든):
@@ -36,10 +38,20 @@ BACKUP_FILE = "draft_content.before_zoom.json"
 SCALE_PROPS = ("KFTypeScaleX", "KFTypeScaleY", "UNIFORM_SCALE")
 
 
+def content_files(draft_dir):
+    """초안 폴더 안의 draft_content.json 들 (맨 위 + Timelines 안의 것들)."""
+    found = []
+    for root, dirs, files in os.walk(draft_dir):
+        dirs.sort()
+        if DRAFT_FILE in files:
+            found.append(os.path.join(root, DRAFT_FILE))
+    return found
+
+
 def find_drafts(path):
     """폴더 안에서 처리할 초안 폴더 목록."""
     path = path.strip().strip('"').strip()
-    if os.path.isfile(os.path.join(path, DRAFT_FILE)):
+    if os.path.isfile(os.path.join(path, DRAFT_FILE)) or os.path.isdir(os.path.join(path, "Timelines")):
         return [path]
     drafts_dir = path
     if os.path.isdir(os.path.join(path, "CapCut Drafts")):
@@ -49,7 +61,7 @@ def find_drafts(path):
     found = []
     for name in sorted(os.listdir(drafts_dir)):
         sub = os.path.join(drafts_dir, name)
-        if os.path.isfile(os.path.join(sub, DRAFT_FILE)):
+        if os.path.isdir(sub) and content_files(sub):
             found.append(sub)
     return found
 
@@ -99,17 +111,29 @@ def add_zoom_to_content(data, end_ratio):
     return count
 
 
-def process_draft(draft_dir, end_ratio):
-    content_path = os.path.join(draft_dir, DRAFT_FILE)
-    backup_path = os.path.join(draft_dir, BACKUP_FILE)
-    with open(content_path, encoding="utf-8") as f:
-        data = json.load(f)
+def process_file(content_path, end_ratio):
+    try:
+        with open(content_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RuntimeError("파일을 읽을 수 없습니다 (캡컷 새 버전이 파일을 암호화했을 수 있음)")
+    backup_path = os.path.join(os.path.dirname(content_path), BACKUP_FILE)
     if not os.path.exists(backup_path):
         shutil.copy2(content_path, backup_path)
     count = add_zoom_to_content(data, end_ratio)
     with open(content_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
     return count
+
+
+def process_draft(draft_dir, end_ratio):
+    """초안 하나의 모든 draft_content.json 에 줌을 넣는다. [(파일 위치, 사진 클립 수)]"""
+    results = []
+    for path in content_files(draft_dir):
+        where = os.path.relpath(os.path.dirname(path), draft_dir)
+        where = "기본" if where == "." else where
+        results.append((where, process_file(path, end_ratio)))
+    return results
 
 
 def main():
@@ -140,9 +164,13 @@ def main():
     for i, draft in enumerate(drafts, 1):
         name = os.path.basename(draft)
         try:
-            count = process_draft(draft, percent / 100)
+            results = process_draft(draft, percent / 100)
+            count = max((c for _, c in results), default=0)
             total += count
-            print(f"[{i}/{len(drafts)}] {name}: 사진 클립 {count}개에 줌을 넣었습니다.")
+            places = ", ".join(f"{w} {c}개" for w, c in results)
+            print(f"[{i}/{len(drafts)}] {name}: 사진 클립에 줌을 넣었습니다. ({places})")
+            if count == 0:
+                print("      !! 사진 클립을 하나도 찾지 못했습니다. 이 프로젝트 폴더 안이 보이게 사진을 찍어 보내 주세요.")
         except Exception as e:
             print(f"[실패] {name}: {e}")
     print(f"\n=== 완료 === 사진 클립 모두 {total}개")
