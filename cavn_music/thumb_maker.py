@@ -141,6 +141,37 @@ def _sections(text):
     return heads
 
 
+def _korean_title(title, text):
+    """'Lantern Café (등불 카페)' 처럼 md 어딘가에 적힌 곡의 한글 제목. 없으면 ''."""
+    m = re.search(re.escape(title) + r"\s*\(([^)\n]*[가-힣][^)\n]*)\)", text)
+    return m.group(1).strip() if m else ""
+
+
+COUNT_RE = re.compile(r"\d+\s*곡")
+
+
+def fill_single_options(thumbs, order, text):
+    """싱글 칸에 썸네일 문구가 없으면 ('문구는 PART B에서 고릅니다') 곡 제목 + 메인 문구의 서브 줄로 만든다.
+    한글 n안 = [한글 곡 제목, 메인 한글 n안 서브], 영문 n안 = [영어 곡 제목, 메인 영문 n안 서브].
+    '10곡' 처럼 곡 수가 든 서브 줄은 싱글에 맞지 않아 뺀다."""
+    main = thumbs.get("메인")
+    if not main or not (main.options or main.en_options):
+        return
+    def sub(o):
+        rest = o.lines[1:2]
+        return [x for x in rest if not COUNT_RE.search(x)]
+    for n in order:
+        t = thumbs[n]
+        if n == "메인" or t.options or t.en_options or not t.title:
+            continue
+        ko = _korean_title(t.title, text) or t.title
+        t.options = [Option(o.label, [ko] + sub(o)) for o in main.options]
+        t.en_options = [Option(o.label, [t.title] + sub(o)) for o in main.en_options]
+        album_en = main.english[0] if main.english else ""
+        t.english = [t.title] + ([album_en] if album_en and album_en != t.title else [])
+        log(f"  [{n}] 싱글 썸네일 문구가 없어서 곡 제목으로 만듦: {ko} / {t.title}")
+
+
 def parse_thumbnails(text):
     """md 글 → [Thumb(메인), Thumb(싱글1), …]. 곡(트랙)마다 있는 썸네일 문구는 쓰지 않는다."""
     heads = _sections(text)
@@ -194,6 +225,7 @@ def parse_thumbnails(text):
                         thumb.prompts.append(it)
                 thumb.prompt = thumb.prompt or (thumb.prompts[0] if thumb.prompts else "")
 
+    fill_single_options(thumbs, order, text)
     result = [thumbs[n] for n in order if thumbs[n].options]
     for t in result:
         labels = {}

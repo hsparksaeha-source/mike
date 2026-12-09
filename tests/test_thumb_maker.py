@@ -320,3 +320,71 @@ def test_singles_use_main_background_when_they_have_none(tmp_path):
     names = sorted(p.name for p in made)
     assert any(n.startswith("싱글1_") for n in names) and any(n.startswith("메인_") for n in names)
     assert [p.name for p in (main_bg.parent / "싱글1").iterdir()] == ["m1.jpg"]
+
+
+NO_SINGLE_TEXT = """# 앨범
+
+## Track 5. Lantern Café
+
+### 제목
+
+```text
+Lantern Café (등불 카페)
+```
+
+# PART B. 전곡
+
+## 썸네일 문구 (한글 2안, 영문 2안)
+
+### 썸네일 문구 → 텍스트 박스 (한글 1안)
+
+```text
+메인: 포근한 밤의 기타 세레나데
+서브: 낭만 경음악 10곡
+```
+
+### 썸네일 문구 2안 → 텍스트 박스 (한글 2안)
+
+```text
+메인: 그리운 남쪽 마을의 저녁
+서브: 나일론 기타 연주곡
+```
+
+### 썸네일 문구 (English) → 텍스트 박스 (1안)
+
+```text
+메인: Velvet Guitar Serenade
+서브: A Warm Evening in the South
+```
+
+### 썸네일 문구 (English) 2안 → 텍스트 박스 (2안)
+
+```text
+메인: Romantic Guitar Evening
+서브: Easy Listening Orchestra
+```
+
+# PART C. 엄선 싱글 3곡
+
+## Single 1. Lantern Café
+
+### 썸네일
+
+썸네일은 PART A의 3종 중에서 고르고 문구는 PART B에서 고릅니다.
+"""
+
+
+def test_single_without_its_own_text_uses_song_title(tmp_path):
+    main, single = thumb_maker.parse_thumbnails(NO_SINGLE_TEXT)
+    assert [o.lines for o in single.options] == [["등불 카페"], ["등불 카페", "나일론 기타 연주곡"]]
+    assert [o.lines[0] for o in single.en_options] == ["Lantern Café", "Lantern Café"]
+    md = tmp_path / "v9.md"
+    md.write_text(NO_SINGLE_TEXT, encoding="utf-8")
+    from PIL import Image
+    main_bg = tmp_path / "out" / "v9" / "썸네일" / "배경" / "메인"
+    main_bg.mkdir(parents=True)
+    for k in range(4):
+        Image.new("RGB", (1376, 768), (40 * k, 40, 80)).save(main_bg / f"m{k}.jpg")
+    made = thumb_maker.run(md, tmp_path / "out", use_flow=False, capcut_dir=tmp_path / "d", confirm=False)
+    assert len([p for p in made if p.name.startswith("싱글1_")]) == 4
+    assert len([p for p in made if p.name.startswith("메인_")]) == 4
