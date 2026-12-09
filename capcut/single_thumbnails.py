@@ -10,9 +10,8 @@ md 의 "엄선된 싱글" 곡마다 썸네일(1280x720 jpg)을 한 장씩 만듭
           md 가 없으면 노래 파일 이름에서 제목을 가져옴.
 - 사진:   이미지/<트랙 번호> 폴더의 첫 번째 사진(만든 날짜 순, 몇 번째 사진인지 고를 수 있음).
           화면에 꽉 차게 가운데 기준으로 자름. (동영상은 건너뜀)
-- 모양:   기획안 썸네일 규칙대로 글자는 위쪽에 두 줄 이내, 크고 굵은 채움 글자, 짙은 남색(메인)·짙은 갈색(서브),
-          윤곽선 없음. 곡 배경 사진은 위쪽이 비어 있지 않으므로, 글자가 잘 읽히게 위쪽을 밝은 크림색으로
-          살짝 덮음.
+- 모양:   위쪽에 큰 흰 글씨 두 줄 이내, 글꼴은 휴먼둥근헤드라인(없으면 맑은 고딕 굵게).
+          글자가 잘 읽히게 위쪽을 살짝 어둡게 하고 글자 밑에 흐린 그림자를 깖.
 - 결과:   <앨범 폴더>/싱글 썸네일/싱글_05_Lantern Café.jpg
 
 사용법:
@@ -23,7 +22,7 @@ import os
 import re
 import sys
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from capcut_assemble_classical import (
     IMAGE_EXTS,
@@ -36,7 +35,8 @@ from capcut_assemble_classical import (
 WIDTH, HEIGHT = 1280, 720
 OUTPUT_FOLDER = "싱글 썸네일"
 AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".aac")
-FONT_CANDIDATES = [
+FONT_NAME_WANTED = "휴먼둥근헤드라인"
+FONT_CANDIDATES = [  # 휴먼둥근헤드라인을 못 찾았을 때
     r"C:\Windows\Fonts\malgunbd.ttf",   # 맑은 고딕 굵게
     r"C:\Windows\Fonts\malgun.ttf",
     "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
@@ -128,11 +128,41 @@ def split_title(title):
 
 # ---------------------------------------------------------------- 그리기
 
+_font_path = None
+
+
+def find_font():
+    """설치된 글꼴 중 '휴먼둥근헤드라인'(한컴 글꼴)을 찾는다. 없으면 맑은 고딕 굵게."""
+    global _font_path
+    if _font_path:
+        return _font_path
+    folders = [os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+               os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts"),
+               "/usr/share/fonts"]
+    files = []
+    for folder in folders:
+        if os.path.isdir(folder):
+            for root, _, names in os.walk(folder):
+                files += [os.path.join(root, n) for n in names if n.lower().endswith((".ttf", ".otf", ".ttc"))]
+    # 한컴 글꼴 파일(HM....TTF)을 먼저 살펴봄
+    files.sort(key=lambda f: (not os.path.basename(f).upper().startswith("HM"), f))
+    for path in files:
+        try:
+            family = " ".join(ImageFont.truetype(path, 20).getname())
+        except Exception:
+            continue
+        if "휴먼둥근" in family.replace(" ", "") or "humanroundheadline" in family.replace(" ", "").lower():
+            _font_path = path
+            break
+    else:
+        _font_path = next((p for p in FONT_CANDIDATES if os.path.exists(p)), "")
+        print(f"[안내] '{FONT_NAME_WANTED}' 글꼴을 찾지 못해 다른 굵은 글꼴로 씁니다.")
+    return _font_path
+
+
 def load_font(size):
-    for path in FONT_CANDIDATES:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default(size)
+    path = find_font()
+    return ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
 
 
 def fit_font(draw, text, max_width, start_size, min_size=28):
@@ -145,8 +175,7 @@ def fit_font(draw, text, max_width, start_size, min_size=28):
     return load_font(min_size)
 
 
-MAIN_COLOR = (31, 42, 68)    # 짙은 남색
-SUB_COLOR = (74, 52, 38)     # 짙은 갈색
+TEXT_COLOR = (255, 255, 255)  # 흰 글씨
 
 
 def make_thumbnail(photo_path, main, sub, out_path):
@@ -154,24 +183,35 @@ def make_thumbnail(photo_path, main, sub, out_path):
         img = ImageOps.exif_transpose(img).convert("RGB")
         canvas = ImageOps.fit(img, (WIDTH, HEIGHT), Image.LANCZOS, centering=(0.5, 0.5))
 
-    # 위쪽을 밝은 크림색으로 살짝 덮어서 짙은 글자가 잘 읽히게 (아래로 갈수록 원래 사진)
+    # 위쪽을 살짝 어둡게 해서 흰 글자가 잘 읽히게 (아래로 갈수록 원래 사진)
     fade = Image.new("L", (1, HEIGHT))
     for y in range(HEIGHT):
-        fade.putpixel((0, y), int(185 * max(0.0, 1 - y / (HEIGHT * 0.55)) ** 1.2))
+        fade.putpixel((0, y), int(130 * max(0.0, 1 - y / (HEIGHT * 0.5)) ** 1.3))
     fade = fade.resize((WIDTH, HEIGHT))
-    canvas = Image.composite(Image.new("RGB", (WIDTH, HEIGHT), (250, 243, 228)), canvas, fade)
+    canvas = Image.composite(Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0)), canvas, fade)
 
     draw = ImageDraw.Draw(canvas)
     max_w = WIDTH * 0.9
-    lines = [(main, fit_font(draw, main, max_w, 96), MAIN_COLOR)]
+    lines = [(main, fit_font(draw, main, max_w, 110))]
     if sub:
-        lines.append((sub, fit_font(draw, sub, max_w, 54), SUB_COLOR))
-    y = 48
-    for text, font, color in lines:
+        lines.append((sub, fit_font(draw, sub, max_w, 60)))
+    placed = []
+    y = 44
+    for text, font in lines:
         left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
-        x = (WIDTH - (right - left)) / 2 - left
-        draw.text((x, y - top), text, font=font, fill=color)
-        y += (bottom - top) + 22
+        placed.append((text, font, (WIDTH - (right - left)) / 2 - left, y - top))
+        y += (bottom - top) + 24
+
+    # 흐린 그림자를 먼저 깔고 그 위에 흰 글씨
+    shadow = Image.new("L", (WIDTH, HEIGHT), 0)
+    sdraw = ImageDraw.Draw(shadow)
+    for text, font, x, ty in placed:
+        sdraw.text((x + 4, ty + 4), text, font=font, fill=190)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(6))
+    canvas = Image.composite(Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0)), canvas, shadow)
+    draw = ImageDraw.Draw(canvas)
+    for text, font, x, ty in placed:
+        draw.text((x, ty), text, font=font, fill=TEXT_COLOR)
 
     canvas.save(out_path, "JPEG", quality=90)
 
