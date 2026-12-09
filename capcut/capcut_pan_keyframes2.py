@@ -1,0 +1,194 @@
+"""
+캡컷 초안 - 사진 좌우 이동(패닝) 2: 속도 / 번갈아 / 왕복 선택
+
+capcut_pan_keyframes.py(1번)는 그대로 두고, 아래 선택을 더한 새 버전입니다.
+
+  (다) 속도:     "1초에 50"처럼 넣으면 모든 사진이 같은 속도로 움직입니다.
+                 움직이는 거리 = 속도 x 사진 길이(초). 가운데를 지나가게 놓습니다.
+                 확대 범위를 넘으면 범위 끝까지만 움직입니다(그만큼 조금 느려짐).
+                 속도를 비워 두면 1번처럼 왼쪽/오른쪽 위치로 정합니다.
+  (나) 번갈아:   사진마다 방향을 바꿉니다 (왼→오, 다음 사진은 오→왼 ...).
+  (라) 왕복(예비): 긴 사진이 범위 끝에 닿으면 방향을 바꿔 돌아옵니다. 속도는 그대로 유지.
+                 속도와 함께 씁니다 (속도를 비워 두면 1초에 50).
+
+- 위치 숫자는 캡컷 "위치 X" 칸의 값과 같은 단위. 확대 120%면 -384 ~ +384 (확대분 x 화면 너비).
+- 사진 클립만 (동영상 그대로). 다시 실행하면 예전 줌·패닝을 지우고 새로 넣음.
+- 백업은 줌 프로그램과 같은 draft_content.before_zoom.json (맨 처음 한 번).
+- 캡컷을 끈 뒤 실행하세요.
+
+사용법:
+  python capcut_pan_keyframes2.py <폴더> [확대 %=120] [왼쪽 위치] [오른쪽 위치] [속도] [번갈아 y/n] [왕복 y/n]
+"""
+
+import json
+import os
+import shutil
+import sys
+import uuid
+
+from capcut_pan_keyframes import DEFAULT_SCALE_PERCENT, MOVE_PROPS, canvas_width, max_shift, read_number
+from capcut_zoom_keyframes import BACKUP_FILE, _keyframe, content_files, find_drafts
+
+DEFAULT_PINGPONG_SPEED = 50
+
+
+def path_points(duration_us, limit, left, right, speed, pingpong):
+    """한 클립의 (시간 us, 위치 X) 키프레임 목록 (번갈아 뒤집기 전, 왼→오 기준)."""
+    seconds = duration_us / 1_000_000
+    if speed is None:
+        lo = -limit if left is None else left
+        hi = limit if right is None else right
+        return [(0, lo), (duration_us, hi)]
+    distance = speed * seconds
+    if distance <= 2 * limit or not pingpong:
+        d = min(distance, 2 * limit)
+        return [(0, -d / 2), (duration_us, d / 2)]
+    # 왕복: -limit 에서 출발, 끝에 닿으면 방향을 바꿔 같은 속도로
+    points = [(0, -limit)]
+    leg_us = 2 * limit / speed * 1_000_000
+    t, x, direction = 0.0, -limit, 1
+    while t + leg_us < duration_us:
+        t += leg_us
+        x = limit * direction
+        direction = -direction
+        points.append((int(t), x))
+    remaining = (duration_us - t) / 1_000_000
+    points.append((duration_us, x + direction * speed * remaining))
+    return points
+
+
+def add_pan_to_content(data, scale_ratio, left, right, speed, alternate, pingpong):
+    width = canvas_width(data)
+    limit = max_shift(scale_ratio, width)
+    photo_ids = {
+        m.get("id") for m in data.get("materials", {}).get("videos", [])
+        if m.get("type") == "photo"
+    }
+    count = 0
+    capped = 0
+    for track in data.get("tracks", []):
+        if track.get("type") != "video":
+            continue
+        photo_segments = sorted(
+            (s for s in track.get("segments", []) if s.get("material_id") in photo_ids),
+            key=lambda s: (s.get("target_timerange") or {}).get("start", 0))
+        for index, seg in enumerate(photo_segments):
+            duration = (seg.get("target_timerange") or {}).get("duration", 0)
+            if duration <= 0:
+                continue
+            points = path_points(duration, limit, left, right, speed, pingpong)
+            if speed is not None and not pingpong and speed * duration / 1_000_000 > 2 * limit + 0.5:
+                capped += 1
+            if alternate and index % 2 == 1:  # 거꾸로 (오→왼)
+                points = list(zip([t for t, _ in points], [x for _, x in reversed(points)]))
+            clip = seg.setdefault("clip", {})
+            clip["scale"] = {"x": scale_ratio, "y": scale_ratio}
+            clip.setdefault("transform", {"x": 0.0, "y": 0.0})["x"] = points[0][1] / width
+            others = [k for k in seg.get("common_keyframes") or []
+                      if k.get("property_type") not in MOVE_PROPS]
+            others.append({
+                "id": uuid.uuid4().hex,
+                "keyframe_list": [_keyframe(t, x / width) for t, x in points],
+                "material_id": "",
+                "property_type": "KFTypePositionX",
+            })
+            seg["common_keyframes"] = others
+            seg["uniform_scale"] = {"on": True, "value": 1.0}
+            count += 1
+    return count, width, limit, capped
+
+
+def process_draft(draft_dir, *options):
+    results, info = [], None
+    for path in content_files(draft_dir):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise RuntimeError("파일을 읽을 수 없습니다 (캡컷 새 버전이 파일을 암호화했을 수 있음)")
+        backup = os.path.join(os.path.dirname(path), BACKUP_FILE)
+        if not os.path.exists(backup):
+            shutil.copy2(path, backup)
+        count, *info = add_pan_to_content(data, *options)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        where = os.path.relpath(os.path.dirname(path), draft_dir)
+        results.append(("기본" if where == "." else where, count))
+    return results, info
+
+
+def yes(text):
+    return (text or "").strip().lower() in ("y", "yes", "예", "네", "ㅇ", "1")
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("사용법: python capcut_pan_keyframes2.py <폴더> [확대 %=120] [왼쪽 위치] [오른쪽 위치] "
+              "[속도] [번갈아 y/n] [왕복 y/n]")
+        sys.exit(1)
+
+    def arg(i):
+        return sys.argv[i] if len(sys.argv) > i else ""
+
+    folder = arg(1)
+    scale = read_number(arg(2), "확대 %") or DEFAULT_SCALE_PERCENT
+    left = read_number(arg(3), "왼쪽 위치")
+    right = read_number(arg(4), "오른쪽 위치")
+    speed = read_number(arg(5), "속도")
+    alternate = yes(arg(6))
+    pingpong = yes(arg(7))
+    if not 100 < scale <= 300:
+        print(f"!! 확대는 101 ~ 300 사이로 넣어 주세요. (넣은 값: {scale:g})")
+        sys.exit(1)
+    if speed is not None and speed <= 0:
+        print("!! 속도는 0보다 큰 숫자로 넣어 주세요. 예: 50")
+        sys.exit(1)
+    if pingpong and speed is None:
+        speed = DEFAULT_PINGPONG_SPEED
+
+    drafts = find_drafts(folder)
+    if not drafts:
+        print(f"!! '{folder}' 에서 캡컷 초안을 찾지 못했습니다.")
+        print("   'CapCut Drafts' 폴더나, 그 폴더가 들어 있는 앨범 폴더를 넣어 주세요.")
+        sys.exit(1)
+
+    print(f"사진 패닝: 크기 {scale:g}% 고정")
+    if speed is not None:
+        print(f"  속도: 1초에 {speed:g}" + ("  (왕복)" if pingpong else ""))
+    else:
+        print("  위치: 왼쪽 " + ("최대" if left is None else f"{left:g}") +
+              " → 오른쪽 " + ("최대" if right is None else f"{right:g}"))
+    print("  방향: " + ("사진마다 번갈아 (왼→오, 오→왼 ...)" if alternate else "모두 왼→오"))
+    print(f"초안 {len(drafts)}개를 처리합니다.\n")
+
+    total = 0
+    shown = False
+    for i, draft in enumerate(drafts, 1):
+        name = os.path.basename(draft)
+        try:
+            results, info = process_draft(draft, scale / 100, left, right, speed, alternate, pingpong)
+        except Exception as e:
+            print(f"[실패] {name}: {e}")
+            continue
+        if info and not shown:
+            width, limit, _ = info
+            print(f"  (화면 너비 {width}: 가장자리가 비지 않는 범위는 -{limit:g} ~ +{limit:g})")
+            if speed is None:
+                worst = max(abs(v) for v in (left or 0, right or 0))
+                if worst > limit + 0.5:
+                    print("  !! 범위를 넘어서 화면 가장자리가 비어 보일 수 있습니다.")
+            print()
+            shown = True
+        count = max((c for _, c in results), default=0)
+        total += count
+        places = ", ".join(f"{w} {c}개" for w, c in results)
+        line = f"[{i}/{len(drafts)}] {name}: 사진 클립에 패닝을 넣었습니다. ({places})"
+        if info and info[2]:
+            line += f"  - 긴 사진 {info[2]}개는 범위 끝까지만 움직임(조금 느려짐)"
+        print(line)
+    print(f"\n=== 완료 === 사진 클립 모두 {total}개")
+    print("캡컷을 열어 확인해 보세요.")
+
+
+if __name__ == "__main__":
+    main()
