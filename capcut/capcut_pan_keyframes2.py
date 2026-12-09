@@ -31,10 +31,68 @@ import shutil
 import sys
 import uuid
 
-from capcut_pan_keyframes import DEFAULT_SCALE_PERCENT, MOVE_PROPS, canvas_width, max_shift, read_number
-from capcut_zoom_keyframes import BACKUP_FILE, _keyframe, content_files, find_drafts
-
+# 다른 프로그램 파일 없이 이 파일 하나로 돌아가도록 필요한 부분을 여기에 둔다
+DEFAULT_SCALE_PERCENT = 120
 DEFAULT_PINGPONG_SPEED = 50
+DRAFT_FILE = "draft_content.json"
+BACKUP_FILE = "draft_content.before_zoom.json"  # 줌 프로그램과 같은 백업
+MOVE_PROPS = ("KFTypeScaleX", "KFTypeScaleY", "UNIFORM_SCALE", "KFTypePositionX")
+
+
+def content_files(draft_dir):
+    """초안 폴더 안의 draft_content.json 들 (맨 위 + Timelines 안의 것들)."""
+    found = []
+    for root, dirs, files in os.walk(draft_dir):
+        dirs.sort()
+        if DRAFT_FILE in files:
+            found.append(os.path.join(root, DRAFT_FILE))
+    return found
+
+
+def find_drafts(path):
+    """폴더 안에서 처리할 초안 폴더 목록."""
+    path = path.strip().strip('"').strip()
+    if os.path.isfile(os.path.join(path, DRAFT_FILE)) or os.path.isdir(os.path.join(path, "Timelines")):
+        return [path]
+    drafts_dir = path
+    if os.path.isdir(os.path.join(path, "CapCut Drafts")):
+        drafts_dir = os.path.join(path, "CapCut Drafts")
+    if not os.path.isdir(drafts_dir):
+        return []
+    return [os.path.join(drafts_dir, n) for n in sorted(os.listdir(drafts_dir))
+            if os.path.isdir(os.path.join(drafts_dir, n)) and content_files(os.path.join(drafts_dir, n))]
+
+
+def _keyframe(time_offset, value):
+    return {
+        "curveType": "Line",
+        "graphID": "",
+        "left_control": {"x": 0.0, "y": 0.0},
+        "right_control": {"x": 0.0, "y": 0.0},
+        "id": uuid.uuid4().hex,
+        "time_offset": int(time_offset),
+        "values": [float(value)],
+    }
+
+
+def canvas_width(data):
+    return int((data.get("canvas_config") or {}).get("width") or 1920)
+
+
+def max_shift(scale_ratio, width):
+    """가장자리가 비지 않게 움직일 수 있는 최대 위치 값 (캡컷 위치 X 칸 단위)."""
+    return (scale_ratio - 1) * width
+
+
+def read_number(text, name):
+    text = (text or "").strip().rstrip("%")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        print(f"!! {name} '{text}'을(를) 숫자로 읽지 못했습니다.")
+        sys.exit(1)
 
 
 def path_points(duration_us, limit, left, right, speed, pingpong):
