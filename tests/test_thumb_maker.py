@@ -306,3 +306,17 @@ def test_main_uses_first_background_only_four_thumbnails(tmp_path):
     made = thumb_maker.run(md, tmp_path / "out", use_flow=False, capcut_dir=tmp_path / "drafts", confirm=False)
     names = sorted(p.name for p in made)
     assert len(names) == 4 and not any(n.startswith("메인1") for n in names)
+
+
+def test_singles_use_main_background_when_they_have_none(tmp_path):
+    md = tmp_path / "pop.md"
+    md.write_text(POP_THUMB, encoding="utf-8")
+    from PIL import Image
+    main_bg = tmp_path / "out" / "pop" / "썸네일" / "배경" / "메인"
+    main_bg.mkdir(parents=True)
+    for k in range(4):
+        Image.new("RGB", (1376, 768), (40 * k, 40, 80)).save(main_bg / f"m{k}.jpg")
+    made = thumb_maker.run(md, tmp_path / "out", use_flow=False, capcut_dir=tmp_path / "d", confirm=False)
+    names = sorted(p.name for p in made)
+    assert any(n.startswith("싱글1_") for n in names) and any(n.startswith("메인_") for n in names)
+    assert [p.name for p in (main_bg.parent / "싱글1").iterdir()] == ["m1.jpg"]

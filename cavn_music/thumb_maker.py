@@ -577,6 +577,17 @@ def run(md_path, out_root, use_flow=True, capcut_dir=None, page=None, confirm=Tr
             with sync_playwright() as pw:
                 work(flow_maker.connect(pw))
 
+    # 싱글에 배경이 없으면 (프롬프트도 곡 이미지도 없을 때) 메인 배경 그림을 나눠 씀 → 싱글 썸네일도 꼭 나오게
+    main_bgs = backgrounds(out_dir / "배경" / "메인")
+    singles = [t for t in thumbs if t.name != "메인"]
+    for k, t in enumerate(singles, 1):
+        bg_dir = out_dir / "배경" / t.name
+        if main_bgs and not backgrounds(bg_dir):
+            src = main_bgs[k % len(main_bgs)]   # 메인은 첫 장을 쓰니 싱글은 그다음 장부터 하나씩
+            bg_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, bg_dir / src.name)
+            log(f"  [{t.name}] 배경 그림이 없어서 메인 배경 그림({src.name})을 씁니다")
+
     # 2. 썸네일 (jpg + 캡컷 초안)
     fonts = load_fonts()
     made = []
