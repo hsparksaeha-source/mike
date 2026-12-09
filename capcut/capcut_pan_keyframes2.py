@@ -10,6 +10,10 @@ capcut_pan_keyframes.py(1번)는 그대로 두고, 아래 선택을 더한 새 �
   (나) 번갈아:   사진마다 방향을 바꿉니다 (왼→오, 다음 사진은 오→왼 ...).
   (라) 왕복(예비): 긴 사진이 범위 끝에 닿으면 방향을 바꿔 돌아옵니다. 속도는 그대로 유지.
                  속도와 함께 씁니다 (속도를 비워 두면 1초에 50).
+  사진 길이:     예: 15 를 넣으면 사진 클립을 15초씩으로 다시 깐 뒤 패닝을 넣습니다.
+                 노래 길이는 그대로라서 사진이 길어지면 나오는 사진 수가 줄어듭니다.
+                 곡(오디오 클립)마다 그 곡에 쓰던 사진들로만 처음 나온 순서대로 다시 채웁니다.
+                 동영상이 섞인 트랙은 길이를 바꾸지 않습니다. 비워 두면 지금 길이 그대로.
 
 - 위치 숫자는 캡컷 "위치 X" 칸의 값과 같은 단위. 확대 120%면 -384 ~ +384 (확대분 x 화면 너비).
 - 사진 클립만 (동영상 그대로). 다시 실행하면 예전 줌·패닝을 지우고 새로 넣음.
@@ -17,9 +21,10 @@ capcut_pan_keyframes.py(1번)는 그대로 두고, 아래 선택을 더한 새 �
 - 캡컷을 끈 뒤 실행하세요.
 
 사용법:
-  python capcut_pan_keyframes2.py <폴더> [확대 %=120] [왼쪽 위치] [오른쪽 위치] [속도] [번갈아 y/n] [왕복 y/n]
+  python capcut_pan_keyframes2.py <폴더> [확대 %=120] [왼쪽 위치] [오른쪽 위치] [속도] [번갈아 y/n] [왕복 y/n] [사진 길이 초]
 """
 
+import copy
 import json
 import os
 import shutil
@@ -55,6 +60,93 @@ def path_points(duration_us, limit, left, right, speed, pingpong):
     remaining = (duration_us - t) / 1_000_000
     points.append((duration_us, x + direction * speed * remaining))
     return points
+
+
+def _material_index(data):
+    index = {}
+    for category, items in (data.get("materials") or {}).items():
+        if isinstance(items, list):
+            for m in items:
+                if isinstance(m, dict) and "id" in m:
+                    index[m["id"]] = (category, m)
+    return index
+
+
+def _audio_spans(data):
+    """오디오 클립들이 차지하는 구간 [(시작, 끝)] (곡 하나 = 구간 하나)."""
+    spans = []
+    for track in data.get("tracks", []):
+        if track.get("type") == "audio":
+            for seg in track.get("segments", []):
+                tr = seg.get("target_timerange") or {}
+                if tr.get("duration", 0) > 0:
+                    spans.append((tr["start"], tr["start"] + tr["duration"]))
+    return sorted(spans)
+
+
+def retime_photos(data, seconds):
+    """사진 트랙의 클립을 seconds 초씩으로 다시 깐다. 다시 깐 트랙 수와 건너뛴 트랙 수."""
+    slot = int(seconds * 1_000_000)
+    materials = _material_index(data)
+    photo_ids = {m.get("id") for m in data.get("materials", {}).get("videos", []) if m.get("type") == "photo"}
+    spans = _audio_spans(data)
+    done = skipped = 0
+    for track in data.get("tracks", []):
+        if track.get("type") != "video" or not track.get("segments"):
+            continue
+        segs = sorted(track["segments"], key=lambda x: x["target_timerange"]["start"])
+        if any(x.get("material_id") not in photo_ids for x in segs):
+            skipped += 1  # 동영상이 섞인 트랙은 그대로
+            continue
+        track_spans = spans or [(segs[0]["target_timerange"]["start"],
+                                 max(x["target_timerange"]["start"] + x["target_timerange"]["duration"] for x in segs))]
+        new_segs, used = [], set()
+        for span_start, span_end in track_spans:
+            in_span = [x for x in segs if span_start <= x["target_timerange"]["start"] < span_end]
+            if not in_span:
+                continue
+            used.update(id(x) for x in in_span)
+            order, templates = [], {}
+            for x in in_span:  # 처음 나온 순서대로 서로 다른 사진
+                if x["material_id"] not in templates:
+                    templates[x["material_id"]] = x
+                    order.append(x["material_id"])
+            cursor, i = span_start, 0
+            while cursor < span_end:
+                dur = min(slot, span_end - cursor)
+                if 0 < span_end - cursor - dur < 500_000:
+                    dur = span_end - cursor  # 끝에 0.5초도 안 되는 자투리가 남지 않게
+                last = cursor + dur >= span_end
+                seg = copy.deepcopy(templates[order[i % len(order)]])
+                seg["id"] = uuid.uuid4().hex
+                seg["target_timerange"] = {"start": cursor, "duration": dur}
+                seg["source_timerange"] = {"start": 0, "duration": dur}
+                seg["common_keyframes"] = []
+                refs = []
+                for ref in seg.get("extra_material_refs", []):
+                    if ref not in materials:
+                        continue
+                    category, mat = materials[ref]
+                    if category == "transitions" and (last or dur < 2_500_000):
+                        continue  # 마지막 사진이나 아주 짧은 사진에는 전환 없음
+                    new_mat = copy.deepcopy(mat)
+                    new_mat["id"] = uuid.uuid4().hex
+                    data["materials"][category].append(new_mat)
+                    materials[new_mat["id"]] = (category, new_mat)
+                    refs.append(new_mat["id"])
+                seg["extra_material_refs"] = refs
+                new_segs.append(seg)
+                cursor += dur
+                i += 1
+        track["segments"] = sorted(new_segs + [x for x in segs if id(x) not in used],
+                                   key=lambda x: x["target_timerange"]["start"])
+        done += 1
+    # 더는 쓰지 않는 속도·전환 항목 정리
+    in_use = {r for t in data.get("tracks", []) for x in t.get("segments", []) for r in x.get("extra_material_refs", [])}
+    for category in ("speeds", "transitions"):
+        if isinstance(data.get("materials", {}).get(category), list):
+            data["materials"][category] = [m for m in data["materials"][category] if m.get("id") in in_use]
+    return done, skipped
 
 
 def add_pan_to_content(data, scale_ratio, left, right, speed, alternate, pingpong):
@@ -98,8 +190,9 @@ def add_pan_to_content(data, scale_ratio, left, right, speed, alternate, pingpon
     return count, width, limit, capped
 
 
-def process_draft(draft_dir, *options):
+def process_draft(draft_dir, *options, photo_seconds=None):
     results, info = [], None
+    retime_notes = []
     for path in content_files(draft_dir):
         try:
             with open(path, encoding="utf-8") as f:
@@ -109,11 +202,17 @@ def process_draft(draft_dir, *options):
         backup = os.path.join(os.path.dirname(path), BACKUP_FILE)
         if not os.path.exists(backup):
             shutil.copy2(path, backup)
+        if photo_seconds:
+            done, skipped = retime_photos(data, photo_seconds)
+            if skipped:
+                retime_notes.append(f"동영상이 섞인 트랙 {skipped}개는 길이를 그대로 둠")
         count, *info = add_pan_to_content(data, *options)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         where = os.path.relpath(os.path.dirname(path), draft_dir)
         results.append(("기본" if where == "." else where, count))
+    if info is not None:
+        info.append(sorted(set(retime_notes)))
     return results, info
 
 
@@ -137,6 +236,10 @@ def main():
     speed = read_number(arg(5), "속도")
     alternate = yes(arg(6))
     pingpong = yes(arg(7))
+    photo_seconds = read_number(arg(8), "사진 길이")
+    if photo_seconds is not None and not 1 <= photo_seconds <= 600:
+        print("!! 사진 길이는 1 ~ 600초 사이로 넣어 주세요. 예: 15")
+        sys.exit(1)
     if not 100 < scale <= 300:
         print(f"!! 확대는 101 ~ 300 사이로 넣어 주세요. (넣은 값: {scale:g})")
         sys.exit(1)
@@ -159,6 +262,7 @@ def main():
         print("  위치: 왼쪽 " + ("최대" if left is None else f"{left:g}") +
               " → 오른쪽 " + ("최대" if right is None else f"{right:g}"))
     print("  방향: " + ("사진마다 번갈아 (왼→오, 오→왼 ...)" if alternate else "모두 왼→오"))
+    print("  사진 길이: " + (f"{photo_seconds:g}초로 다시 깔기" if photo_seconds else "지금 그대로"))
     print(f"초안 {len(drafts)}개를 처리합니다.\n")
 
     total = 0
@@ -166,12 +270,13 @@ def main():
     for i, draft in enumerate(drafts, 1):
         name = os.path.basename(draft)
         try:
-            results, info = process_draft(draft, scale / 100, left, right, speed, alternate, pingpong)
+            results, info = process_draft(draft, scale / 100, left, right, speed, alternate, pingpong,
+                                          photo_seconds=photo_seconds)
         except Exception as e:
             print(f"[실패] {name}: {e}")
             continue
         if info and not shown:
-            width, limit, _ = info
+            width, limit = info[0], info[1]
             print(f"  (화면 너비 {width}: 가장자리가 비지 않는 범위는 -{limit:g} ~ +{limit:g})")
             if speed is None:
                 worst = max(abs(v) for v in (left or 0, right or 0))
@@ -186,6 +291,8 @@ def main():
         if info and info[2]:
             line += f"  - 긴 사진 {info[2]}개는 범위 끝까지만 움직임(조금 느려짐)"
         print(line)
+        for note in (info[3] if info else []):
+            print(f"      ({note})")
     print(f"\n=== 완료 === 사진 클립 모두 {total}개")
     print("캡컷을 열어 확인해 보세요.")
 

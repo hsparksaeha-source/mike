@@ -31,7 +31,11 @@ echo.
 echo 5) Round trip for long photos (spare option, normally n)
 set /p PINGPONG=Round trip y/n (Enter = n):
 echo.
-python -u "C:\Users\lg\Desktop\yt_automation\capcut_pan_keyframes2.py" "%DRAFTS%" "%SCALE%" "%LEFTX%" "%RIGHTX%" "%SPEED%" "%ALTER%" "%PINGPONG%"
+echo 6) Photo length in seconds, e.g. 10, 15, 20, 25, 30
+echo    Photos are laid again at this length. Press Enter to keep the current length.
+set /p PHOTOSEC=Photo length seconds (optional):
+echo.
+python -u "C:\Users\lg\Desktop\yt_automation\capcut_pan_keyframes2.py" "%DRAFTS%" "%SCALE%" "%LEFTX%" "%RIGHTX%" "%SPEED%" "%ALTER%" "%PINGPONG%" "%PHOTOSEC%"
 echo.
 echo ================================================
 echo   Done. You can close this window.
