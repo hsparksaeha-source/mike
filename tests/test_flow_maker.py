@@ -401,7 +401,9 @@ def test_images_one_by_one_when_collection_zip_does_not_start(tmp_path, monkeypa
         flow_maker.request_images(flow, "older", 3)
         images = flow_maker.request_images(flow, "photorealistic test", 4)
         count = flow_maker.collect_images(flow, images, tmp_path / "1번")
+        sizes = page.evaluate("window.sizes")
         browser.close()
+    assert sizes == ["2K"] * 4   # 크기 메뉴에서 1K 바로 아래 2K 를 고름
     names = sorted(p.name for p in (tmp_path / "1번").glob("*.jpg"))
     assert count == 4 and names == [f"Frozen_lake_{i}_abc00{i:x}.jpg" for i in range(6, 10)]
 

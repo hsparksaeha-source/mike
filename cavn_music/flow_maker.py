@@ -57,7 +57,8 @@ LYRIC_IMAGE_REQUEST = "캐릭터({names})를 주인공으로 가사에 맞게 16
 LYRIC_VIDEO_REQUEST = "이 이미지로 가사에 맞게 영상을 만들어 주세요."
 PROMPT_PLACEHOLDER = "무엇을 만들고 싶으신가요?"
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
-ONE_BY_ONE_FIRST = True   # 이미지를 한 장씩 먼저 받는다 (안 되면 컬렉션 zip)
+ONE_BY_ONE_FIRST = True
+IMAGE_SIZE = "2K"   # 이미지 한 장씩 받을 때 고르는 크기 (1K 바로 아래 2K). 없으면 맨 위 항목   # 이미지를 한 장씩 먼저 받는다 (안 되면 컬렉션 zip)
 NEW_GRACE_SEC = 8   # 보낸 뒤 이 초 안에 '새로' 보이는 칸은 Flow 가 만든 것일 수 없음 → 예전 칸으로 본다
 VIDEO_EXTS = (".mp4", ".mov", ".webm")
 
@@ -1099,7 +1100,7 @@ class Flow:
             raise RuntimeError("컬렉션을 찾지 못했습니다.")
         return cols[0]["key"]   # 새로 만든 컬렉션은 격자 맨 앞
 
-    def download_collection(self, key, dest_dir, n_expected, menu_re=None, sub_re=None, kinds=None, start_timeout=None):
+    def download_collection(self, key, dest_dir, n_expected, menu_re=None, sub_re=None, kinds=None, start_timeout=None, prefer_re=None):
         """[⋮] → [컬렉션 다운로드]. 압축 파일 하나로 오든, 이미지가 낱개로 여러 개 오든 모두 받는다.
         - 다운로드는 새로 열리는 창(탭)에서 일어날 수 있어서, 모든 창의 다운로드를 지켜본다.
         - 크롬이 프로그램을 거치지 않고 바로 '다운로드' 폴더에 저장하는 경우도 있어서,
@@ -1150,9 +1151,16 @@ class Flow:
             if sub_re is None and key.startswith("collection"):
                 # 컬렉션 다운로드에서 크기·형식을 고르는 작은 메뉴가 뜨면 원본(가장 큰 것) 쪽을 고른다
                 sub_re = re.compile(r"^\s*(원본|Original|4K|2K|1K|고화질)\b", re.I)
-            if sub_re:   # 화질 등을 고르는 작은 메뉴가 더 뜨면 첫 번째 항목 (안 뜨면 그냥 넘어감)
+            picked = False
+            if prefer_re:   # 크기 메뉴에서 고를 항목 (이미지: 2K)
                 try:
-                    self.click_near(sub_re, item, timeout=3, first=True)
+                    self.click_near(prefer_re, item, timeout=3)
+                    picked = True
+                except PlaywrightError:
+                    pass
+            if sub_re and not picked:   # 화질 등을 고르는 작은 메뉴가 더 뜨면 첫 번째 항목 (안 뜨면 그냥 넘어감)
+                try:
+                    self.click_near(sub_re, item, timeout=1 if prefer_re else 3, first=True)
                 except PlaywrightError:
                     pass
             deadline = time.time() + DOWNLOAD_TIMEOUT_MS / 1000
@@ -1530,9 +1538,11 @@ def download_one_by_one(flow, n, folder):
     count = 0
     menu = re.compile(r"^\s*(file_download|download)?\s*(다운로드|Download)\s*$", re.I)
     size = re.compile(r"^\s*(원본|Original|4K|2K|1K)\b", re.I)
+    prefer = re.compile(r"^\s*" + re.escape(IMAGE_SIZE) + r"\b", re.I) if IMAGE_SIZE else None
     for i, key in enumerate(keys, 1):
         try:
-            got = flow.download_collection(key, folder, 1, menu_re=menu, sub_re=size, kinds=IMAGE_EXTS, start_timeout=60)
+            got = flow.download_collection(key, folder, 1, menu_re=menu, sub_re=size, kinds=IMAGE_EXTS, start_timeout=60,
+                                           prefer_re=prefer)
             for f in got:   # 같은 그림을 또 받았으면 버린다
                 d = _digest(f)
                 if d in seen:

@@ -126,11 +126,12 @@ function openMenu(item, button) {
     }
     if (d.textContent === "다운로드" && item.kind === "image") {   // 그림 한 장 받기 (크기 고르는 메뉴)
       m.innerHTML = "<div role='menuitem'>1K</div><div role='menuitem'>2K</div>";
-      m.querySelector("div").onclick = () => {
+      m.querySelectorAll("div").forEach(el => el.onclick = () => {   // 1K / 2K 어느 것을 눌렀는지 기록
         closeMenus();
+        (window.sizes = window.sizes || []).push(el.textContent);
         download(`${item.label.replace(/ /g, "_")}_${(0xabc000 + item.id).toString(16)}.jpg`,
                  new Blob([new Uint8Array([0xff, 0xd8, 0xff]), `image ${item.id}`]));
-      };
+      });
     }
     if (d.textContent === "다운로드" && item.kind === "video") {
       m.innerHTML = "<div role='menuitem'>원본 크기(720p)</div><div role='menuitem'>1080p로 업스케일</div>";
