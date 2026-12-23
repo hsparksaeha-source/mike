@@ -27,7 +27,18 @@ echo   3) per-track projects only
 set MODE=1
 set /p MODE=Choose 1, 2 or 3 (Enter = 1):
 echo.
+echo Image order in each numbered image folder:
+echo   1) normal (oldest created first)
+echo   2) reversed (newest created first = the order they were made in Flow)
+set ORDER=1
+set /p ORDER=Choose 1 or 2 (Enter = 1):
+echo.
+if "%ORDER%"=="2" goto REVERSED
 python -u "%~dp0capcut_assemble_classical_2pass.py" "%PARENT%" "%OUTDIR%" "%MODE%"
+goto FINISHED
+:REVERSED
+python -u "%~dp0capcut_reverse_images.py" capcut_assemble_classical_2pass.py "%PARENT%" "%OUTDIR%" "%MODE%"
+:FINISHED
 echo.
 echo ================================================
 echo   Done. You can close this window.
