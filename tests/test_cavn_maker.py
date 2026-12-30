@@ -495,3 +495,14 @@ def test_new_screen_without_title_label(tmp_path):
     songs, state = run_mock(tmp_path, POP_MD, "카페소네트5_2장.md", "150,200", extra="&newui=1")
     assert [c["title"] for c in state["created"]] == ["You Were Already There", "Un'Estate Soltanto"]
     assert state["created"][0]["lyrics"].startswith("[Verse 1 - male lead]")
+
+
+def test_download_menu_under_export(tmp_path):
+    """2026년 12월 CAVN 화면: 더 보기 → 왼쪽 아래 [다운로드 및 내보내기] 를 눌러야 mp3·wav 등이 보인다."""
+    songs, state = run_mock(tmp_path, POP_MD, "카페소네트5_2장.md", "150,200", extra="&exportmenu=1")
+    assert state["bad"] is None
+    names = {p.name for p in songs.iterdir() if not p.name.startswith(".")}
+    for title in ("You Were Already There", "Un'Estate Soltanto"):
+        assert {f"{title}.mp3", f"{title}.wav", f"{title}.lrc", f"{title}.jpeg",
+                f"{title}_구간라벨.txt", f"{title}_가사본문.txt", f"{title} (1).wav"} <= names
+    assert len(names) == 20

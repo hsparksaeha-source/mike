@@ -592,14 +592,27 @@ class Cavn:
         more.click()
         time.sleep(0.8)
 
+    def _menu_item(self, item):
+        """더 보기 메뉴의 항목. 2026년 12월부터 mp3·wav 등은 메뉴 왼쪽 아래 [다운로드 및 내보내기] 를
+        눌러야 보이므로, 항목이 안 보이면 그것을 먼저 누른다."""
+        page = self.page
+        loc = page.get_by_text(item, exact=True).filter(visible=True)
+        if loc.count():
+            return loc.last
+        export = page.get_by_text(re.compile(r"^\s*다운로드\s*및\s*내보내기\s*$")).filter(visible=True)
+        if export.count():
+            export.last.click()
+            time.sleep(0.8)
+        loc = page.get_by_text(item, exact=True).filter(visible=True)
+        loc.last.wait_for(timeout=5_000)
+        return loc.last
+
     def download(self, row, item, choice, dest_base, default_ext):
         """더 보기 → 메뉴 항목 (→ 대화창 버튼) 을 눌러 받은 파일을 dest_base + 확장자로 저장."""
-        page = self.page
         for attempt in (1, 2):
             try:
                 self._open_menu(row)
-                dl = self._await_download(
-                    lambda: page.get_by_text(item, exact=True).filter(visible=True).last.click(), choice)
+                dl = self._await_download(lambda: self._menu_item(item).click(), choice)
                 ext = Path(dl.suggested_filename).suffix or default_ext
                 dest = Path(str(dest_base) + ext.lower())
                 dl.save_as(dest)

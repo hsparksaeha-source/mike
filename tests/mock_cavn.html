@@ -232,8 +232,14 @@ if (page === "albums") {
                    "텍스트 가사 다운로드", "곡 커버 다운로드", "창작 증명서 받기"];
     // lrclate: 곡이 다 만들어진 뒤 한동안 '스크롤 가사' 메뉴가 안 눌림 (실제 CAVN 처럼 가사 맞추기가 늦게 끝남)
     const lrcLate = Number(params.get("lrclate") || 0) && Date.now() < s.readyAt + Number(params.get("lrclate"));
-    m.innerHTML = "<div>다운로드 및 내보내기</div>" + items.map(i =>
-      `<div class="item"${i === "스크롤 가사 다운로드" && lrcLate ? ' style="pointer-events:none;opacity:.4"' : ""}>${i}</div>`).join("");
+    // exportmenu: 2026년 12월 화면 — 더 보기에는 '다운로드 및 내보내기' 만 있고, 눌러야 mp3·wav 등이 보임
+    const hidden = params.get("exportmenu") === "1";
+    m.innerHTML = `<div class="export">다운로드 및 내보내기</div>` + items.map(i =>
+      `<div class="item" style="${hidden ? "display:none;" : ""}${i === "스크롤 가사 다운로드" && lrcLate ? "pointer-events:none;opacity:.4" : ""}">${i}</div>`).join("");
+    if (hidden) m.querySelector(".export").onclick = () => {
+      store("exportClicks", load("exportClicks", 0) + 1);
+      m.querySelectorAll(".item").forEach(d => d.style.display = "");
+    };
     m.querySelectorAll(".item").forEach(div => div.onclick = () => {
       const item = div.textContent;
       closeAll();
